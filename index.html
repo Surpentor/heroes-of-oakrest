@@ -529,6 +529,22 @@
       .frame-box.portrait { width: min(20rem, 100%); height: auto; aspect-ratio: 3 / 4; }
       .frame-box.lore { width: 100%; height: auto; aspect-ratio: 4 / 3; }
       .frame-box img { width: 100%; height: 100%; display: block; }
+      /* Framed images (covers and portraits) render inside this clipped
+         wrapper, never as a bare img: the wrapper owns the frame's size
+         and shape, and the img inside is zoomed around the stored focal
+         point (transform-origin, set inline by framedImgHtml). Without
+         the wrapper the zoom scale spilled the picture out of its frame
+         on cards and reader pages, and without the focal origin the
+         Slide across / Slide down sliders had no effect on a zoomed
+         picture, because the scale always stayed centred. */
+      .frame-clip { position: relative; display: block; overflow: hidden; }
+      .frame-clip > img { display: block; width: 100%; height: 100%; }
+      .card .frame-clip { flex: 0 0 auto; width: 100%; }
+      .card .frame-clip.thumb { aspect-ratio: 4 / 3; }
+      .card .frame-clip.thumb-portrait { aspect-ratio: 3 / 4; }
+      .frame-clip.reader-img > img { height: auto; }
+      .frame-clip.reader-img.portrait > img { height: 100%; }
+      .frame-box > .frame-clip { width: 100%; height: 100%; }
       .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: 0.5rem; }
       .lib-cell { display: flex; flex-direction: column; gap: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0.375rem; font: inherit; font-size: 0.75rem; color: inherit; text-align: left; cursor: pointer; }
       button.lib-cell { min-height: 2.25rem; }
@@ -1364,12 +1380,22 @@
       }
       function framedImgHtml(c, cls, alt) {
         var pos = c.fx + "% " + c.fy + "%";
-        var tf = c.zoom && c.zoom !== 1 ? "transform:scale(" + c.zoom + ");" : "";
-        return '<img class="' + cls + '" src="' + esc(c.url) + '" alt="' + esc(alt || "") + '" loading="lazy" decoding="async" style="object-fit:' + (c.fit === "contain" ? "contain" : "cover") + ";object-position:" + pos + ";" + tf + '">';
+        var zoom = num(c.zoom, 1);
+        // The focal point is both the object-position (the base cover
+        // crop) and the transform-origin of the zoom, so Slide across
+        // and Slide down move the picture at any zoom: with the origin
+        // left at the default centre, a zoomed picture stayed centred
+        // no matter where the sliders were set, which is why Slide
+        // down appeared to do nothing. The .frame-clip wrapper clips
+        // the scaled img to the frame on every surface (editor
+        // preview, listing cards, reader pages) so the zoom can no
+        // longer swell out of its frame.
+        var tf = zoom && zoom !== 1 ? "transform:scale(" + zoom + ");transform-origin:" + pos + ";" : "";
+        return '<span class="frame-clip ' + cls + '"><img src="' + esc(c.url) + '" alt="' + esc(alt || "") + '" loading="lazy" decoding="async" style="object-fit:' + (c.fit === "contain" ? "contain" : "cover") + ";object-position:" + pos + ";" + tf + '"></span>';
       }
       function figureHtml(f) {
         var pos = f.posX + "% " + f.posY + "%";
-        var tf = "transform:scale(" + (f.zoom || 1) + ") translate(" + (f.offX || 0) + "%, " + (f.offY || 0) + "%);";
+        var tf = "transform:scale(" + (f.zoom || 1) + ") translate(" + (f.offX || 0) + "%, " + (f.offY || 0) + "%);transform-origin:" + pos + ";";
         var wrap = f.placement === "center" ? "margin:1rem auto;max-width:28rem" : f.placement === "left" ? "margin:1rem auto 1rem 0;max-width:20rem" : f.placement === "right" ? "margin:1rem 0 1rem auto;max-width:20rem" : "margin:1rem 0";
         return '<figure style="' + wrap + '"><span class="frame-box" style="display:block;height:16rem"><img src="' + esc(f.imageUrl) + '" alt="' + esc(f.caption) + '" loading="lazy" decoding="async" style="object-fit:' + (f.fit === "contain" ? "contain" : "cover") + ";object-position:" + pos + ";" + tf + '"></span>'
           + (f.caption ? '<figcaption class="small muted" style="text-align:center;margin-top:0.375rem;font-style:italic">' + esc(f.caption) + "</figcaption>" : "") + "</figure>";
@@ -2680,6 +2706,7 @@
           + '<label class="gm-field"><span>Place after paragraph</span><input type="number" min="0" max="' + paragraphCount + '" data-figpara class="search-input" value="' + (figure ? figure.paragraphIndex : paragraphCount) + '"></label>'
           + '<label class="gm-field"><span>Placement</span><select data-figplace class="search-input"><option value="full">Full width</option><option value="center">Centered</option><option value="left">Left</option><option value="right">Right</option></select></label>'
           + '<label class="gm-field"><span>Fit</span><select data-figfit class="search-input"><option value="cover">Fill the frame</option><option value="contain">Fit whole image</option></select></label>'
+          + '<div data-figpreviewwrap style="margin-top:0.5rem;display:none"><span class="frame-box" style="display:block;height:12rem" data-figpreview></span></div>'
           + '<div style="display:grid;gap:0.5rem;margin-top:0.5rem">'
           + '<label class="small">Slide across: <input type="range" min="0" max="100" step="1" value="' + (figure ? figure.posX : 50) + '" data-figx></label>'
           + '<label class="small">Slide down: <input type="range" min="0" max="100" step="1" value="' + (figure ? figure.posY : 50) + '" data-figy></label>'
@@ -2693,16 +2720,40 @@
           var placeSel = scope.querySelector("[data-figplace]"); if (placeSel) placeSel.value = figure.placement;
           var fitSel = scope.querySelector("[data-figfit]"); if (fitSel) fitSel.value = figure.fit;
         }
+        var previewUrl = null;
+        // Live preview for the framing sliders: without it the Slide
+        // across / Slide down / Zoom sliders changed nothing on screen
+        // until the figure was saved and the article reloaded, so Slide
+        // down looked broken. The preview renders with the same
+        // object-position + focal transform-origin framing figureHtml
+        // uses on the article itself.
+        function refreshFigPreview() {
+          var wrap = scope.querySelector("[data-figpreviewwrap]");
+          var box = scope.querySelector("[data-figpreview]");
+          if (!wrap || !box) return;
+          var url = file ? previewUrl : selUrl;
+          if (!url) { wrap.style.display = "none"; box.innerHTML = ""; return; }
+          var pos = Number(scope.querySelector("[data-figx]").value) + "% " + Number(scope.querySelector("[data-figy]").value) + "%";
+          var tf = "transform:scale(" + Number(scope.querySelector("[data-figzm]").value) + ");transform-origin:" + pos + ";";
+          box.innerHTML = '<img src="' + esc(url) + '" alt="" style="object-fit:' + (scope.querySelector("[data-figfit]").value === "contain" ? "contain" : "cover") + ";object-position:" + pos + ";" + tf + '">';
+          wrap.style.display = "";
+        }
         var picks = scope.querySelectorAll("[data-libpick]");
         for (var i = 0; i < picks.length; i++) picks[i].addEventListener("click", function () {
           selId = Number(this.getAttribute("data-libpick"));
           var row = null; CONTENT_IMAGES.forEach(function (im) { if (im.id === selId) row = im; });
-          selUrl = row ? row.image_url : null; file = null;
+          selUrl = row ? row.image_url : null; file = null; previewUrl = null;
           var cells = scope.querySelectorAll("[data-libpick]");
           for (var j = 0; j < cells.length; j++) cells[j].classList.toggle("sel", Number(cells[j].getAttribute("data-libpick")) === selId);
+          refreshFigPreview();
         });
         var fileInput = scope.querySelector("[data-figfile]");
-        if (fileInput) fileInput.addEventListener("change", function () { file = this.files && this.files[0] ? this.files[0] : null; if (file) { selUrl = null; selId = null; } });
+        if (fileInput) fileInput.addEventListener("change", function () { file = this.files && this.files[0] ? this.files[0] : null; if (file) { selUrl = null; selId = null; previewUrl = URL.createObjectURL(file); } refreshFigPreview(); });
+        ["[data-figx]", "[data-figy]", "[data-figzm]", "[data-figfit]"].forEach(function (sel) {
+          var el = scope.querySelector(sel);
+          if (el) el.addEventListener("input", refreshFigPreview);
+        });
+        refreshFigPreview();
         scope.querySelector("[data-figcancel]").addEventListener("click", onDone);
         scope.querySelector("[data-figsave]").addEventListener("click", function () {
           var msg = scope.querySelector("[data-figmsg]");
