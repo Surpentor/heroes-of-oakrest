@@ -208,6 +208,10 @@
       ol.timeline li.chron-focus { background: var(--surface); outline: 1px solid var(--gold); border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--gold); padding-right: 0.75rem; }
 
       /* Timeline page: chronological spine, oldest first */
+      .tl-switch { display: flex; justify-content: center; margin-top: 1rem; }
+      .tl-switch-inner { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 0.25rem; }
+      .tl-switch button { border: 0; background: none; cursor: pointer; font: inherit; white-space: nowrap; border-radius: 999px; padding: 0.375rem 0.875rem; font-size: 0.875rem; font-weight: 500; color: var(--dim); }
+      .tl-switch button[aria-pressed="true"] { background: var(--accent-deep); color: var(--bg); font-weight: 600; }
       .tl-era { display: flex; justify-content: center; margin-top: 1.25rem; }
       .tl-era span { border: 1px solid var(--gold); border-radius: 999px; background: var(--surface); color: var(--accent-deep); padding: 0.25rem 0.875rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
       ol.tl-list { position: relative; list-style: none; margin: 1.5rem 0 0; padding: 0; }
@@ -1580,6 +1584,7 @@
         selectedPinId: null,
         chronicleFocus: null,
         timelineFocus: null,
+        timelineMode: "heroes",
         selectedMarkerId: null,
         focusPinId: null,
         focusMarkerId: null,
@@ -3287,7 +3292,19 @@
       }
       function renderTimeline(main) {
         var chronEntries = visibleChronicle().slice().sort(function (a, b) { return a.sortKey - b.sortKey; });
-        var history = visibleHistory();
+        var allHistory = visibleHistory();
+        // A link aiming at a deep-history moment (a #/timeline/<id>
+        // deep link, or an in-text Event link) can only land in Full
+        // History: the Heroes' Story holds no deep-history moments.
+        // Switch this visit to Full History so the link still lands
+        // on its moment, whichever view was showing.
+        if (state.timelineFocus) {
+          for (var fi = 0; fi < allHistory.length; fi++) {
+            if (allHistory[fi].id === state.timelineFocus) { state.timelineMode = "full"; break; }
+          }
+        }
+        var heroesOnly = state.timelineMode !== "full";
+        var history = heroesOnly ? [] : allHistory;
         // Merge into one spine, oldest first, grouped by era. Every
         // history event predates the campaign window, so the history
         // groups come first in date order and the Chronicle moments
@@ -3305,13 +3322,20 @@
           chronEntries.forEach(function (e) { chronGroup.items.push({ kind: "chron", e: e }); });
         }
         var total = history.length + chronEntries.length;
+        var countLine = heroesOnly
+          ? total + (total === 1 ? " moment" : " moments") + " \u00B7 all from the Chronicle"
+          : total + (total === 1 ? " moment" : " moments") + " \u00B7 " + history.length + " of deep history" + (chronEntries.length > 0 ? " \u00B7 " + chronEntries.length + " from the Chronicle" : "");
         var html = '<div style="margin-top:1.5rem"><h2 class="view-title" data-st="timeline.title">' + esc(stVal("timeline.title", "Timeline")) + "</h2>"
           + '<p class="small muted" style="margin-top:0.25rem" data-st="timeline.intro">' + esc(siteText("timeline.intro")) + "</p>"
           + (gmIsUnlocked() ? '<p class="small" style="margin-top:0.25rem">GM signed in: the GM-only moments are shown here and marked. Signed-out visitors see the player moments only.</p>' : "")
           + syncNoticeHtml()
-          + '<p style="margin-top:1rem;text-align:center" class="small muted">' + total + (total === 1 ? " moment" : " moments") + " \u00B7 " + history.length + " of deep history" + (chronEntries.length > 0 ? " \u00B7 " + chronEntries.length + " from the Chronicle" : "") + "</p>";
+          + '<div class="tl-switch"><div class="tl-switch-inner" role="group" aria-label="Timeline view">'
+          + '<button type="button" data-tl-mode="heroes" aria-pressed="' + (heroesOnly ? "true" : "false") + '">The Heroes\u2019 Story</button>'
+          + '<button type="button" data-tl-mode="full" aria-pressed="' + (heroesOnly ? "false" : "true") + '">Full History</button>'
+          + "</div></div>"
+          + '<p style="margin-top:1rem;text-align:center" class="small muted">' + countLine + "</p>";
         if (dataLoaded && !chronicleTableOk) {
-          html += '<p style="margin-top:1rem;text-align:center" class="muted">The Chronicle moments could not be loaded. Live sync is not connected. The deep history below is unaffected.</p>';
+          html += '<p style="margin-top:1rem;text-align:center" class="muted">The Chronicle moments could not be loaded. Live sync is not connected.' + (heroesOnly ? "" : " The deep history below is unaffected.") + "</p>";
         }
         if (total === 0) {
           html += '<p style="margin-top:2rem;text-align:center" class="muted">No moments yet.</p>';
@@ -3363,6 +3387,14 @@
         main.innerHTML = html;
         wireTextEditButtons(main);
         wireCopyLinks(main);
+        var modeBtns = main.querySelectorAll("[data-tl-mode]");
+        for (var mi = 0; mi < modeBtns.length; mi++) modeBtns[mi].addEventListener("click", function () {
+          var mode = this.getAttribute("data-tl-mode");
+          if (mode === state.timelineMode) return;
+          state.timelineMode = mode;
+          render();
+          window.scrollTo(0, 0);
+        });
         var chronBtns = main.querySelectorAll("[data-tl-chron]");
         for (var i = 0; i < chronBtns.length; i++) chronBtns[i].addEventListener("click", function () {
           state.chronicleFocus = this.getAttribute("data-tl-chron");
